@@ -38,7 +38,7 @@ async function writeCloud(){
 }
 function schedule(){
   markUpdated();
-  saveLocal();
+  try{saveLocal()}catch(e){status("PC内保存失敗：容量または保存権限を確認");throw e;}
   if(directoryHandle){status("PC内・OneDrive保存待ち…");clearTimeout(timer);timer=setTimeout(()=>{writeCloud()},900)}
   else status("PC内保存済み（OneDrive未接続）");
 }
@@ -75,7 +75,14 @@ async function activateFolder(dir,askChoice=false){
     db=choice==="cloud"?cloud:local;
   }
   markUpdated();
-  saveLocal();
+  try{saveLocal()}catch(e){
+    if(e.name!=="QuotaExceededError")throw e;
+    await setting("directoryHandle",dir,true);savedDirectoryHandle=dir;
+    $("#connect").textContent="OneDrive接続済み";
+    status("PC内保存容量不足：旧写真の移行が必要");
+    render();alert("既存データがPC内の保存容量を超えています。OneDriveのJSONは変更していません。写真フォルダを接続し「旧写真をPCへ移行」を実行してください。");
+    return;
+  }
   const saved=await writeCloud();
   if(!saved)throw new Error("OneDriveへの保存に失敗しました。PC内のデータは保存されています。");
   await setting("directoryHandle",dir,true);
@@ -146,7 +153,7 @@ function startLocalMode(){
   status("PC内保存モード（OneDrive未接続）");$("#connect").textContent="OneDrive未接続";
   $("#startup").classList.add("hidden");render();
 }
-$("#cloudFile").onchange=async e=>{try{const f=e.target.files[0];if(!f)return;const x=JSON.parse(await f.text());if(!validData(x))throw Error("PLAMO LOGのJSONではありません");db=x;saveLocal();render();status("OneDriveファイル読込済み（閲覧専用）")}catch(err){alert("JSONを読み込めませんでした。\n"+err.message)}finally{e.target.value=""}};
+$("#cloudFile").onchange=async e=>{try{const f=e.target.files[0];if(!f)return;const x=JSON.parse(await f.text());if(!validData(x))throw Error("PLAMO LOGのJSONではありません");db=x;try{saveLocal()}catch(e){console.warn(e)}render();status("OneDriveファイル読込済み（閲覧専用）")}catch(err){alert("JSONを読み込めませんでした。\n"+err.message)}finally{e.target.value=""}};
 function card(k){return `<article class="item ${k.disposed?"disposed":(k.start||k.startNote)&&!isCompleted(k)?"working":""}"><div style="display:flex;justify-content:space-between;gap:8px"><b>${esc(k.name)}</b><span class="tag">${state(k)}</span></div><div class="item-details"><div>ジャンル：${esc(k.genre||"未登録")}</div><div>スケール：${esc(k.scale||"未登録")}</div><div>メーカー：${esc(k.maker||"未登録")}</div><div>購入日・時期：${esc(k.purchase||k.purchaseNote||"未登録")}</div><div>購入金額：${esc(money(k.purchaseAmount))}</div><div>購入店：${esc(k.place||"未登録")}</div></div><button class="btn" data-detail="${k.id}">詳細・日記</button></article>`}
 function stashGroups(kits){
   if(!kits.length)return '<p class="muted">積みプラはありません。</p>';
@@ -249,7 +256,7 @@ function importExcelRecords(){
   render();
   alert(`取り込みました。\nキット：${addKits.length}件\n塗料近似色：${addRefs.length}件\n\n既存データは保持されています。`);
 }
-function render(){let a=db.kits,eligible=a.filter(k=>!k.disposed);$("#total").textContent=eligible.filter(k=>!k.start&&!k.startNote&&!isCompleted(k)).length;$("#active").textContent=eligible.filter(k=>(k.start||k.startNote)&&!isCompleted(k)).length;$("#done").textContent=eligible.filter(k=>isCompleted(k)).length;$("#add").classList.toggle("hidden",ro());$("#mode").textContent=ro()?"Android閲覧モード：この端末から編集できません。":directoryHandle?"PC編集モード：PC内とOneDriveへ自動保存されます。":"PC編集モード：変更はPC内に自動保存されます。OneDrive未接続です。";document.querySelectorAll("[data-tab]").forEach(b=>b.classList.toggle("active",b.dataset.tab===tab));let v=$("#view");if(tab==="home"){ $("#heading").textContent="製作中";const active=eligible.filter(k=>(k.start||k.startNote)&&!isCompleted(k)).sort((x,y)=>(x.start||"9999").localeCompare(y.start||"9999"));v.innerHTML=`<div class="cards">${active.map(card).join("")||'<p class="muted">製作中のキットはありません。</p>'}</div>`}else if(tab==="stash"){ $("#heading").textContent="積みプラ";v.innerHTML=`<p class="muted">購入年ごとにまとめて表示しています。製作開始日を登録すると「製作中」へ移動します。完成年度を登録したキットは、製作開始日の有無にかかわらず「完成」として扱われます。</p>${stashGroups(eligible.filter(k=>!k.start&&!k.startNote&&!isCompleted(k)))}`}else if(tab==="years"){ $("#heading").textContent="年度別履歴";v.innerHTML=yearButtons()+`<input id="year-search" placeholder="全年度から検索（キット名・メーカー・ジャンルなど）"><div id="year-results">${yearHistory(a)}</div>`;$("#year-search").oninput=()=>{$("#year-results").innerHTML=yearHistory(a,$("#year-search").value)}}else if(tab==="paintRefs"){$("#heading").textContent="塗料近似色";v.innerHTML=`<div class="row" style="justify-content:flex-end"><button id="add-paint-reference" class="btn primary">＋ 近似色を追加</button></div><p class="muted">Mr.カラーとタミヤカラーの近似色を分けて表示しています。</p><input id="paint-ref-search" placeholder="色番号・色名・メーカーで検索"><div id="paint-ref-results">${paintReferenceTable(db.paintReferences||[])}</div>`;$("#add-paint-reference").onclick=()=>openPaintReferenceForm();const bindEdit=()=>document.querySelectorAll("[data-edit-paint-ref]").forEach(b=>b.onclick=()=>openPaintReferenceForm(Number(b.dataset.editPaintRef),null,b.dataset.editPaintSource));bindEdit();$("#paint-ref-search").oninput=()=>{$("#paint-ref-results").innerHTML=paintReferenceTable(db.paintReferences||[],$("#paint-ref-search").value);bindEdit()}}else{$("#heading").textContent="ジャンル集計";v.innerHTML=genreYearStats(a)}}
+function render(){updatePhotoStatus();let a=db.kits,eligible=a.filter(k=>!k.disposed);$("#total").textContent=eligible.filter(k=>!k.start&&!k.startNote&&!isCompleted(k)).length;$("#active").textContent=eligible.filter(k=>(k.start||k.startNote)&&!isCompleted(k)).length;$("#done").textContent=eligible.filter(k=>isCompleted(k)).length;$("#add").classList.toggle("hidden",ro());$("#mode").textContent=ro()?"Android閲覧モード：この端末から編集できません。":directoryHandle?"PC編集モード：PC内とOneDriveへ自動保存されます。":"PC編集モード：変更はPC内に自動保存されます。OneDrive未接続です。";document.querySelectorAll("[data-tab]").forEach(b=>b.classList.toggle("active",b.dataset.tab===tab));let v=$("#view");if(tab==="home"){ $("#heading").textContent="製作中";const active=eligible.filter(k=>(k.start||k.startNote)&&!isCompleted(k)).sort((x,y)=>(x.start||"9999").localeCompare(y.start||"9999"));v.innerHTML=`<div class="cards">${active.map(card).join("")||'<p class="muted">製作中のキットはありません。</p>'}</div>`}else if(tab==="stash"){ $("#heading").textContent="積みプラ";v.innerHTML=`<p class="muted">購入年ごとにまとめて表示しています。製作開始日を登録すると「製作中」へ移動します。完成年度を登録したキットは、製作開始日の有無にかかわらず「完成」として扱われます。</p>${stashGroups(eligible.filter(k=>!k.start&&!k.startNote&&!isCompleted(k)))}`}else if(tab==="years"){ $("#heading").textContent="年度別履歴";v.innerHTML=yearButtons()+`<input id="year-search" placeholder="全年度から検索（キット名・メーカー・ジャンルなど）"><div id="year-results">${yearHistory(a)}</div>`;$("#year-search").oninput=()=>{$("#year-results").innerHTML=yearHistory(a,$("#year-search").value)}}else if(tab==="paintRefs"){$("#heading").textContent="塗料近似色";v.innerHTML=`<div class="row" style="justify-content:flex-end"><button id="add-paint-reference" class="btn primary">＋ 近似色を追加</button></div><p class="muted">Mr.カラーとタミヤカラーの近似色を分けて表示しています。</p><input id="paint-ref-search" placeholder="色番号・色名・メーカーで検索"><div id="paint-ref-results">${paintReferenceTable(db.paintReferences||[])}</div>`;$("#add-paint-reference").onclick=()=>openPaintReferenceForm();const bindEdit=()=>document.querySelectorAll("[data-edit-paint-ref]").forEach(b=>b.onclick=()=>openPaintReferenceForm(Number(b.dataset.editPaintRef),null,b.dataset.editPaintSource));bindEdit();$("#paint-ref-search").oninput=()=>{$("#paint-ref-results").innerHTML=paintReferenceTable(db.paintReferences||[],$("#paint-ref-search").value);bindEdit()}}else{$("#heading").textContent="ジャンル集計";v.innerHTML=genreYearStats(a)}}
 function openForm(k){if(ro())return;let fresh=!k;k=k||{id:crypto.randomUUID(),genre:GENRES[0],paints:[],diary:[],photos:[]};$("#modal").innerHTML=`<div class="modal"><div class="dialog"><div style="display:flex;justify-content:space-between"><h3>${fresh?"キット登録":"キット編集"}</h3><div style="display:flex;gap:8px;align-items:center"><button type="submit" form="form" class="btn primary">保存</button><button id="close" class="btn">閉じる</button></div></div><form id="form"><label>キット名 *</label><input name="name" required value="${esc(k.name)}"><div class="grid2"><div><label>メーカー</label><input name="maker" placeholder="例：バンダイ、タミヤ、ハセガワ" value="${esc(k.maker||'')}"></div><div><label>購入金額（税込・円）</label><input type="number" name="purchaseAmount" min="0" step="1" inputmode="numeric" placeholder="例：5280" value="${esc(k.purchaseAmount??'')}"></div></div><label>ジャンル</label><select name="genre">${GENRES.map(g=>`<option ${k.genre===g?"selected":""}>${g}</option>`)}</select><label>スケール</label>${scaleField(k.scale,"例：1/144、1/100、1/72、ノンスケール")}<div class="grid2"><div><label>購入日</label><input type="date" name="purchase" value="${k.purchase||""}">${k.purchaseNote?`<small class="muted">Excel記載：${esc(k.purchaseNote)}</small>`:""}</div><div><label>購入店</label><input name="place" placeholder="例：模型店、家電量販店、Amazonなど" value="${esc(k.place||"")}"></div></div><div class="grid2">${[["start","製作開始日","startNote"],["paint","塗装開始日","paintNote"]].map(([n,l,note])=>`<div><label>${l}</label><input type="date" name="${n}" value="${k[n]||""}">${k[note]?`<small class="muted">Excel記載：${esc(k[note])}</small>`:""}</div>`).join("")}<div><label>完成日（分かる場合のみ）</label><input type="date" name="complete" value="${k.complete||""}"></div><div><label>完成年度（日付が不明な場合）</label>${completeYearField(k.completeYear)}</div></div><button class="btn primary">保存</button></form></div></div>`;wireScalePicker($("#form"));$("#close").onclick=()=>$("#modal").innerHTML="";$("#form").onsubmit=e=>{e.preventDefault();let o=Object.fromEntries(new FormData(e.target));if(o.paint&&!o.start)return alert("塗装開始日には製作開始日が必要です");if(o.complete&&o.start&&o.complete<o.start)return alert("完成日を確認してください");Object.assign(k,o);if(fresh)db.kits.push(k);schedule();$("#modal").innerHTML="";render()}}
 
 
@@ -273,14 +280,203 @@ function showPhotoViewer(src,onEdit){
   layer.onkeydown=e=>{if(e.key==="Escape")close()};layer.tabIndex=0;layer.focus();
 }
 
-async function compressImage(file){
-  const data=await new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(r.result);r.onerror=reject;r.readAsDataURL(file)});
-  const img=await new Promise((resolve,reject)=>{const im=new Image();im.onload=()=>resolve(im);im.onerror=reject;im.src=data});
-  const max=1800,scale=Math.min(1,max/Math.max(img.width,img.height)),w=Math.max(1,Math.round(img.width*scale)),h=Math.max(1,Math.round(img.height*scale));
-  const canvas=document.createElement("canvas");canvas.width=w;canvas.height=h;const ctx=canvas.getContext("2d");ctx.drawImage(img,0,0,w,h);
-  let transparent=false;
-  if(file.type==="image/png"){const px=ctx.getImageData(0,0,w,h).data;for(let i=3;i<px.length;i+=4){if(px[i]<255){transparent=true;break}}}
-  return transparent?canvas.toDataURL("image/png"):canvas.toDataURL("image/jpeg",.82);
+// PC写真ファイルへの参照（画像バイトはJSONに保存しない）
+let photoFolder=null,photoFolderId=null,photoFolderReady=false,photoBusy=false;
+const isLinkedPhoto=p=>p&&typeof p==="object"&&p.storage==="pc-file"&&Array.isArray(p.path);
+const photoName=p=>isLinkedPhoto(p)?p.path.join("/"):typeof p==="string"?"旧形式の写真":p?.note||"旧形式の写真";
+const legacyPhotoSrc=p=>typeof p==="string"?p:p?.marked||p?.original||"";
+function photoLists(){return db.kits.flatMap(k=>[k.photos||[],...(k.diary||[]).map(d=>d.photos||[])])}
+function linkedPhotoRefs(){return photoLists().flat().filter(isLinkedPhoto)}
+function updatePhotoStatus(){
+  const b=$("#photo-folder"),m=$("#photo-migrate"),s=$("#photo-status");if(!b)return;
+  b.classList.toggle("hidden",ro());m.classList.toggle("hidden",ro());
+  const matches=linkedPhotoRefs().every(p=>p.rootId===photoFolderId);
+  b.textContent=photoFolder&&matches?"写真フォルダ再接続":"写真フォルダを選択";
+  s.textContent=ro()?"PC参照写真はスマホでは表示できません":photoFolderReady&&matches?"写真フォルダ："+photoFolder.name:photoFolder?"写真フォルダ：再接続が必要":"写真フォルダ未接続";
+  m.textContent="旧写真をPCへ移行";
+  const count=photoLists().flat().filter(p=>!isLinkedPhoto(p)&&legacyPhotoSrc(p)).length;
+  m.disabled=!count||photoBusy;
+  const clear=$("#diary-photo-clear");if(clear){clear.classList.toggle("hidden",ro());clear.disabled=photoBusy||!savedDiaryPhotoEntries().length;}
+}
+async function restorePhotoFolder(){
+  if(ro())return;try{const x=await setting("photoFolder");if(x){photoFolder=x.handle;photoFolderId=x.id;photoFolderReady=(await photoFolder.queryPermission({mode:"readwrite"}))==="granted";}}catch(e){console.warn(e)}updatePhotoStatus();
+}
+function photoFailure(e){if(e?.name!=="AbortError")alert("写真の操作に失敗しました。\n"+(e?.message||e));}
+async function choosePhotoFolder(){
+  if(ro()||photoBusy)return false;
+  try{
+    if(!window.showDirectoryPicker)throw Error("Chromeの公開URLから起動してください。");
+    const refs=linkedPhotoRefs();
+    if(photoFolder&&refs.every(p=>p.rootId===photoFolderId)){
+      const perm=await photoFolder.requestPermission({mode:"readwrite"});
+      if(perm!=="granted")throw Error("写真フォルダの読み書きが許可されていません。");
+      photoFolderReady=true;updatePhotoStatus();return true;
+    }
+    const handle=await window.showDirectoryPicker({id:"plamo-photo-root",mode:"readwrite",startIn:"pictures"});
+    let nextId;
+    if(refs.length){
+      const ids=new Set(refs.map(p=>p.rootId));
+      if(ids.size!==1||refs.some(p=>p.rootName!==handle.name))throw Error("登録済みの写真と同じフォルダを選択してください。");
+      if(!confirm("以前使用した写真フォルダと同じ場所ですか？\n別の同名フォルダを選ぶと誤った写真を参照するため、必ず元の場所を選んでください。"))return false;
+      nextId=refs[0].rootId;
+    }else nextId=crypto.randomUUID();
+    if((await handle.queryPermission({mode:"readwrite"}))!=="granted")throw Error("写真フォルダの読み書きが許可されていません。");
+    await setting("photoFolder",{handle,id:nextId},true);
+    photoFolderId=nextId;photoFolder=handle;photoFolderReady=true;updatePhotoStatus();return true;
+  }catch(e){photoFailure(e);return false;}
+}
+async function pickLinkedPhotos(){
+  if(!photoFolderReady||!photoFolder||linkedPhotoRefs().some(p=>p.rootId!==photoFolderId))throw Error("先に「写真フォルダを選択／再接続」で登録時と同じ写真の親フォルダを指定してください。");
+  const handles=await window.showOpenFilePicker({id:"plamo-photo-file",startIn:photoFolder,multiple:true,types:[{description:"写真（JPEG・PNG）",accept:{"image/jpeg":[".jpg",".jpeg"],"image/png":[".png"]}}],excludeAcceptAllOption:true});
+  const refs=[];
+  for(const h of handles){
+    const path=await photoFolder.resolve(h);
+    if(!path?.length)throw Error("指定した写真フォルダ内のファイルを選んでください。");
+    const file=await h.getFile();if(!/^image\/(jpeg|png)$/.test(file.type))throw Error("JPEGまたはPNGの写真を選んでください。");
+    refs.push({storage:"pc-file",rootId:photoFolderId,rootName:photoFolder.name,path,note:h.name});
+  }return refs;
+}
+async function resolvePhotoHandle(p){
+  if(!photoFolderReady||!photoFolder)throw Error("写真フォルダの接続が必要です。");
+  if(p.rootId!==photoFolderId)throw Error("登録時と同じ写真フォルダに接続してください。");
+  if(!p.path.length||p.path.some(x=>typeof x!=="string"||!x||x==="."||x===".."||/[\\/]/.test(x)))throw Error("写真の参照先が不正です。");
+  let dir=photoFolder;for(const segment of p.path.slice(0,-1))dir=await dir.getDirectoryHandle(segment);
+  return dir.getFileHandle(p.path.at(-1));
+}
+async function readPhoto(p){
+  if(!isLinkedPhoto(p)){const src=legacyPhotoSrc(p);if(!src)throw Error("画像がありません。");return {src,release:()=>{}};}
+  const handle=await resolvePhotoHandle(p),file=await handle.getFile();
+  if(!/^image\/(jpeg|png)$/.test(file.type))throw Error("JPEGまたはPNGではありません。");
+  const src=URL.createObjectURL(file);return {src,handle,file,release:()=>URL.revokeObjectURL(src)};
+}
+const livePhotoSources=new Map();
+new MutationObserver(()=>{for(const [img,release] of livePhotoSources){if(!img.isConnected){release();livePhotoSources.delete(img);}}}).observe(document.body,{childList:true,subtree:true});
+function photoImage(p,attrs=""){
+  return `<div class="photo-entry"><img hidden class="photo" ${attrs} alt="${esc(photoName(p))}"><p class="muted photo-message">読み込み中：${esc(photoName(p))}</p></div>`;
+}
+async function hydratePhoto(img,p,edit){
+  const message=img.parentElement.querySelector(".photo-message");
+  const old=livePhotoSources.get(img);if(old){old();livePhotoSources.delete(img);}
+  img.hidden=true;
+  try{
+    if(ro()&&isLinkedPhoto(p))throw Error("PC内の参照写真（スマホでは表示できません）");
+    const x=await readPhoto(p);
+    if(!img.isConnected){x.release();return;}
+    livePhotoSources.set(img,x.release);
+    img.onerror=()=>{img.hidden=true;message.textContent="写真を表示できません："+photoName(p)};
+    img.src=x.src;img.hidden=false;message.textContent=photoName(p);
+    bindPhotoInteractions(img,x.src,edit);
+  }catch(e){if(img.isConnected)message.textContent=(e.message||"写真を読み込めません")+"："+photoName(p)}
+}
+let annotationOpening=false;
+async function editLinkedPhoto(p,openAnnotation,refresh){
+  if(annotationOpening||$("#anno-canvas"))return;
+  if(!isLinkedPhoto(p)){alert("旧形式の写真です。「旧写真をPCへ移行」を実行してから注釈を編集してください。");return;}
+  try{
+    annotationOpening=true;const x=await readPhoto(p);
+    openAnnotation(x.src,async blob=>{
+      const current=await resolvePhotoHandle(p);
+      if(!(await current.isSameEntry(x.handle)))throw Error("写真の参照先が変わりました。");
+      const now=await current.getFile();
+      if(now.lastModified!==x.file.lastModified||now.size!==x.file.size)throw Error("写真が別のアプリで変更されました。編集を閉じて開き直してください。");
+      if(!confirm("PC内の写真を注釈付き画像で上書きしますか？\n元の写真には戻せません。"))return false;
+      const confirmed=await current.getFile();if(confirmed.lastModified!==x.file.lastModified||confirmed.size!==x.file.size)throw Error("写真が変更されたため上書きを中止しました。");
+      const writer=await current.createWritable();
+      try{await writer.write(blob);await writer.close();}catch(e){try{await writer.abort()}catch{}throw e;}
+      return true;
+    },x.file.type,()=>{x.release();},refresh);
+  }catch(e){photoFailure(e)}finally{annotationOpening=false}
+}
+function samePhotoRef(a,b){return isLinkedPhoto(a)&&isLinkedPhoto(b)&&a.rootId===b.rootId&&JSON.stringify(a.path)===JSON.stringify(b.path)}
+async function renameLinkedPhoto(p,drafts=[]){
+  if(!isLinkedPhoto(p))throw Error("旧形式の写真です。先にPCへ移行してください。");
+  const oldName=p.path.at(-1),ext=oldName.match(/\.(jpe?g|png)$/i)?.[0];
+  if(!ext)throw Error("JPEG・PNGの写真のみ変更できます。");
+  let stem=prompt("新しいファイル名（拡張子 "+ext+" はそのまま）",oldName.slice(0,-ext.length));
+  if(stem===null)return false;
+  stem=stem.trim();
+  if(stem.toLowerCase().endsWith(ext.toLowerCase()))stem=stem.slice(0,-ext.length);
+  if(!stem||/[<>:"/\\|?*\x00-\x1f]/.test(stem)||/[. ]$/.test(stem)||/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(stem))throw Error("Windowsで使用できるファイル名を入力してください。");
+  const newName=stem+ext;
+  if(newName===oldName)return false;
+  if(newName.toLowerCase()===oldName.toLowerCase())throw Error("大文字・小文字だけの変更はできません。");
+  if(!confirm("PCのファイル名を変更しますか？\n"+oldName+" → "+newName))return false;
+  const original=await resolvePhotoHandle(p),file=await original.getFile();
+  if(!/^image\/(jpeg|png)$/.test(file.type))throw Error("写真の形式が不正です。");
+  let dir=photoFolder;for(const segment of p.path.slice(0,-1))dir=await dir.getDirectoryHandle(segment);
+  try{await dir.getFileHandle(newName);throw Error("同じ名前のファイルが既にあります。");}catch(e){if(e.name!=="NotFoundError")throw e;}
+  // コピーを作成・検証した後にのみ元ファイルを削除する。異常時には元を残す。
+  const dest=await dir.getFileHandle(newName,{create:true});
+  if((await dest.getFile()).size!==0)throw Error("同じ名前のファイルが既にあります。");
+  const writer=await dest.createWritable();
+  try{await writer.write(file);await writer.close();}catch(e){try{await writer.abort()}catch{}throw Error("新しい名前で保存できませんでした。元の写真は残っています。");}
+  const digest=async f=>new Uint8Array(await crypto.subtle.digest("SHA-256",await f.arrayBuffer()));
+  const matches=async (a,b)=>{if(a.size!==b.size)return false;const x=await digest(a),y=await digest(b);return x.every((v,i)=>v===y[i]);};
+  if(!await matches(file,await dest.getFile()))throw Error("コピーの内容が一致しません。元の写真は残しています。");
+  const latest=await original.getFile();if(latest.lastModified!==file.lastModified||!await matches(file,latest))throw Error("写真が他のアプリで変更されたため、元の写真を残しました。");
+  const persisted=linkedPhotoRefs().filter(q=>samePhotoRef(q,p));
+  const changed=[...new Set([p,...drafts.filter(q=>samePhotoRef(q,p)),...persisted])].map(q=>({q,path:q.path,note:q.note}));
+  const meta=db._plamoMeta;
+  for(const {q} of changed){q.path=[...q.path.slice(0,-1),newName];q.note=newName;}
+  if(persisted.length){
+    try{markUpdated();saveLocal();}catch(e){for(const {q,path,note} of changed){q.path=path;q.note=note;}db._plamoMeta=meta;throw Error("登録情報の保存に失敗しました。元の写真は残しています。");}
+    if(directoryHandle){clearTimeout(timer);if(!await writeCloud()){alert("新しい名前の写真は作成しましたが、OneDriveへの登録情報の保存に失敗したため、元の写真も残しました。");return true;}}
+  }
+  try{
+    const current=await dir.getFileHandle(oldName);
+    if(!await current.isSameEntry(original)||!await matches(file,await current.getFile()))throw Error("元写真が変更されています。");
+    if(!await matches(file,await dest.getFile()))throw Error("新しい写真が変更されています。");
+    await dir.removeEntry(oldName);
+  }catch(e){alert("新しい名前の写真は作成しましたが、元の写真を削除できなかったため両方残しています。\n"+e.message);}
+  return true;
+}
+function savedDiaryPhotoEntries(){return db.kits.flatMap(k=>k.diary||[]).filter(d=>(d.photos||[]).some(isLinkedPhoto))}
+async function clearSavedDiaryPhotoLinks(){
+  if(ro()||photoBusy)return;
+  const entries=savedDiaryPhotoEntries(),count=entries.reduce((n,d)=>n+d.photos.filter(isLinkedPhoto).length,0);
+  if(!count||!confirm("日記に残っている写真の登録情報 "+count+" 件を解除しますか？\nPC内の写真ファイルと日記の文章は削除されません。"))return;
+  const before=entries.map(d=>({d,photos:d.photos})),meta=db._plamoMeta;
+  for(const {d} of before)d.photos=d.photos.filter(p=>!isLinkedPhoto(p));
+  try{schedule()}catch(e){for(const {d,photos} of before)d.photos=photos;db._plamoMeta=meta;photoFailure(e);return;}
+  render();alert("保存済み日記の写真登録を解除しました。PCの写真は変更していません。");
+}
+
+async function writeMigrationFile(dir,name,blob){
+  const h=await dir.getFileHandle(name,{create:true}),w=await h.createWritable();
+  try{await w.write(blob);await w.close();}catch(e){try{await w.abort()}catch{}throw e;}
+  const f=await h.getFile();if(f.size!==blob.size)throw Error("移行ファイルのサイズ確認に失敗しました。");
+}
+async function migrateOldPhotos(){
+  if(ro()||photoBusy)return;
+  if(!photoFolderReady||linkedPhotoRefs().some(p=>p.rootId!==photoFolderId)){alert("先に登録時と同じ写真フォルダを選択・再接続してください。");return;}
+  const jobs=[];for(const list of photoLists())list.forEach((p,i)=>{if(!isLinkedPhoto(p)&&legacyPhotoSrc(p))jobs.push({list,i,p})});
+  if(!jobs.length)return;
+  if(!confirm("旧写真 "+jobs.length+" 件を写真フォルダ内の新しい移行用サブフォルダに書き出し、日記の写真登録を解除します（キットの写真欄は参照方式に切り替えます）。\n元写真・注釈版の両方と移行前JSONを保存します。既存のPC写真は上書きしません。続けますか？"))return;
+  photoBusy=true;updatePhotoStatus();
+  const layer=document.createElement("div");layer.className="modal";layer.style.zIndex="100";layer.dataset.keepOpen="true";layer.innerHTML='<div class="dialog"><h3>旧写真を移行中</h3><p id="migration-progress">準備中…</p></div>';document.body.appendChild(layer);
+  const previousMeta=db._plamoMeta,converted=[];
+  const diaryBefore=db.kits.flatMap(k=>k.diary||[]).map(d=>({d,photos:d.photos}));
+  try{
+    const sub="俺プラモ移行-"+crypto.randomUUID(),dir=await photoFolder.getDirectoryHandle(sub,{create:true});
+    await writeMigrationFile(dir,"移行前バックアップ.json",new Blob([JSON.stringify(db)],{type:"application/json"}));
+    const imageBlob=async src=>{if(typeof src!=="string"||!/^data:image\/(jpeg|png);base64,/.test(src))throw Error("未対応の旧写真形式があるため移行を中止しました。");const b=await (await fetch(src)).blob();if(!b.size)throw Error("画像が空です。");return b;};
+    for(let n=0;n<jobs.length;n++){
+      const j=jobs[n],p=j.p,original=typeof p==="string"?p:p.original,marked=typeof p==="object"?p.marked:null;
+      layer.querySelector("#migration-progress").textContent=(n+1)+" / "+jobs.length+" 件";
+      let name;
+      for(const [kind,src] of [["original",original],["marked",marked]]){if(!src)continue;const blob=await imageBlob(src);name=String(n+1).padStart(5,"0")+"-"+kind+(blob.type==="image/png"?".png":".jpg");await writeMigrationFile(dir,name,blob);}
+      if(!name)throw Error("画像がありません。");
+      const ref={storage:"pc-file",rootId:photoFolderId,rootName:photoFolder.name,path:[sub,name],note:typeof p==="object"?p.note||name:name};
+      converted.push({...j,ref});
+    }
+    for(const j of converted)j.list[j.i]=j.ref;
+    for(const {d} of diaryBefore)if(Array.isArray(d.photos))d.photos=d.photos.filter(p=>!isLinkedPhoto(p));
+    try{markUpdated();saveLocal();}catch(e){for(const j of converted)j.list[j.i]=j.p;for(const {d,photos} of diaryBefore)d.photos=photos;db._plamoMeta=previousMeta;throw e;}
+    clearTimeout(timer);const cloudOk=directoryHandle?await writeCloud():true;
+    status(cloudOk?(directoryHandle?"PC内・OneDrive両方に保存済み":"PC内保存済み（OneDrive未接続）"):"PC内移行済み・OneDrive保存失敗");
+    render();alert("移行完了："+jobs.length+" 件。\n保存先："+sub+"\n"+(cloudOk?"":"OneDrive保存に失敗しました。PC内には保存済みです。再接続前にJSONバックアップを保存してください。"));
+  }catch(e){photoFailure(e);alert("移行途中の出力ファイルは写真フォルダ内に残っています。未移行の写真データはアプリに保持しています。");}
+  finally{photoBusy=false;layer.remove();updatePhotoStatus()}
 }
 const paintTypes={
  "ファレホ":["モデルカラー","ゲームカラー","モデルエアー","ゲームエアー","メカカラー","ピグメント","ウォッシュ","メタリック","トゥルーメタルメタリック","その他"],
@@ -291,8 +487,8 @@ const paintTypes={
 function detail(k){
   k.paints=k.paints||[];k.diary=k.diary||[];k.photos=k.photos||[];
   const paintRows=k.paints.map((p,i)=>`<section class="panel paint-row" style="margin:8px 0"><b class="paint-area">${esc(p.area||"パーツ未登録")}</b><div class="paint-info muted">下地：${esc(p.basecoat||"未登録")} / メーカー：${esc(p.maker||"未登録")} / 種類：${esc(p.type||"未登録")}${p.maker==="ファレホ"?` / 色番号：${esc(p.code||"未登録")}`:""} / 色名：${esc(p.name||"未登録")}</div><div class="paint-actions">${ro()?"":`<button class="btn" data-paint-edit="${i}">編集</button> <button class="btn" data-paint-del="${i}">削除</button>`}</div></section>`).join("");
-  const diaryRows=k.diary.map((d,i)=>`<section class="panel" style="margin:8px 0"><b>${esc(d.date||d.label||"日付未選択")}</b><p style="white-space:pre-wrap">${esc(d.text||"")}</p>${(d.photos||[]).length?`<div class="photoGrid">${d.photos.map((item,j)=>{const src=typeof item==="string"?item:(item.marked||item.original);return `<img class="photo diary-photo" data-diary-photo="${i}-${j}" title="クリックで閲覧、ダブルクリックで注釈編集" src="${src}" style="cursor:zoom-in">`}).join("")}</div><p class="muted">写真をダブルクリックすると注釈を編集できます。</p>`:""}${ro()?"":`<button class="btn" data-diary-edit="${i}">編集</button> <button class="btn" data-diary-del="${i}">削除</button>`}</section>`).join("");
-  const allPhotos=k.photos.map((p,i)=>`<div><img class="photo" data-kit-photo="${i}" src="${p.marked||p.original}" title="クリックで閲覧、ダブルクリックで注釈編集"><p class="muted">${esc(p.note||"")}</p><button class="btn" data-original="${i}">保存画像表示</button>${ro()?"":` <button class="btn" data-photo-del="${i}">写真を削除</button>`}</div>`).join("");
+  const diaryRows=k.diary.map((d,i)=>`<section class="panel" style="margin:8px 0"><b>${esc(d.date||d.label||"日付未選択")}</b><p style="white-space:pre-wrap">${esc(d.text||"")}</p>${(d.photos||[]).some(p=>!isLinkedPhoto(p)&&legacyPhotoSrc(p))?'<p class="muted">旧写真あり（「旧写真をPCへ移行」で書き出し）</p>':""}${ro()?"":`<button class="btn" data-diary-edit="${i}">編集</button> <button class="btn" data-diary-del="${i}">削除</button>`}</section>`).join("");
+  const allPhotos=k.photos.map((p,i)=>`<div>${photoImage(p,`data-kit-photo="${i}"`)}${ro()?"":`<button class="btn" data-photo-del="${i}">登録解除</button>`}</div>`).join("");
   const basicInfo=ro()?`<div class="panel" style="margin:8px 0"><h3>基本情報</h3><p>キット名：${esc(k.name||"未登録")}<br>メーカー：${esc(k.maker||"未登録")}<br>ジャンル：${esc(k.genre||"未登録")}<br>スケール：${esc(k.scale||"未登録")}<br>購入日・時期：${esc(k.purchase||k.purchaseNote||"未登録")}<br>購入店：${esc(k.place||"未登録")}<br>購入金額：${esc(money(k.purchaseAmount))}<br>製作開始日：${esc(k.start||k.startNote||"未登録")}<br>塗装開始日：${esc(k.paint||k.paintNote||"未登録")}<br>完成日：${esc(k.complete||k.completeNote||"未登録")}<br>完成年度：${esc(k.completeYear?`${k.completeYear}年`:"未登録")}</p></div>`:`<section class="panel" style="margin:8px 0"><h3>基本情報（ここで直接編集できます）</h3><form id="basic-info-form"><label>キット名 *</label><input name="name" required value="${esc(k.name||"")}"><div class="grid2"><div><label>メーカー</label><input name="maker" placeholder="例：バンダイ、タミヤ、ハセガワ" value="${esc(k.maker||'')}"></div><div><label>購入金額（税込・円）</label><input type="number" name="purchaseAmount" min="0" step="1" inputmode="numeric" placeholder="例：5280" value="${esc(k.purchaseAmount??'')}"></div></div><div class="grid2"><div><label>ジャンル</label><select name="genre">${GENRES.map(g=>`<option ${k.genre===g?"selected":""}>${g}</option>`).join("")}</select></div><div><label>スケール</label>${scaleField(k.scale,"例：1/144、1/100、ノンスケール")}</div></div><div class="grid2"><div><label>購入日</label><input type="date" name="purchase" value="${k.purchase||""}"></div><div><label>購入店</label><input name="place" placeholder="例：模型店、家電量販店、Amazonなど" value="${esc(k.place||"")}"></div></div><div class="grid2">${[["start","製作開始日"],["paint","塗装開始日"]].map(([n,l])=>`<div><label>${l}</label><input type="date" name="${n}" value="${k[n]||""}"></div>`).join("")}<div><label>完成日（分かる場合のみ）</label><input type="date" name="complete" value="${k.complete||""}"></div><div><label>完成年度（日付が不明な場合）</label>${completeYearField(k.completeYear)}</div></div><p class="muted">完成年度だけでも完成扱いになります。製作開始日の有無は問いません。入力内容は自動保存されます。</p></form></section>`;
   $("#modal").innerHTML=`<div class="modal"><div class="dialog">
     <div style="display:flex;justify-content:space-between;gap:12px;align-items:flex-start"><div><h2>${esc(k.name)}</h2><p class="muted">${esc(k.genre)} / ${esc(k.scale||"スケール未登録")} / ${state(k)}</p></div><div style="display:flex;gap:8px;flex-shrink:0">${ro()?"":'<button id="delete-kit" class="btn danger">キット削除</button>'}<button id="close" class="btn">閉じる</button></div></div>
@@ -301,11 +497,11 @@ function detail(k){
     <h3>使用塗料</h3>${paintRows||'<p class="muted">使用塗料はまだ登録されていません。</p>'}${ro()?"":'<button id="paint" class="btn">塗料追加</button>'}
     <h3>日付別作業日記</h3>${diaryRows||'<p class="muted">日記はまだ登録されていません。</p>'}${ro()?"":'<button id="diary" class="btn">日記追加</button>'}
     ${!(isCompleted(k)&&String(k.summary||"").trim())?`<section class="summary-section"><h2>製作総評</h2><textarea id="summary" ${ro()?"readonly":""}>${esc(k.summary||"")}</textarea></section>`:""}
-    <h3>写真</h3><p class="muted">写真はシングルクリックで閲覧（ホイールで拡大・縮小）、ダブルクリックで注釈編集できます。</p><div class="photoGrid">${allPhotos}</div>${ro()?"":'<label>写真追加（JPEG / PNG・追加時に自動圧縮）<input id="photos" type="file" accept="image/jpeg,image/png" multiple></label>'}
+    <h3>写真</h3><p class="muted">写真はシングルクリックで閲覧（ホイールで拡大・縮小）、ダブルクリックで注釈編集できます。</p><div class="photoGrid">${allPhotos}</div>${ro()?"":'<div class="row"><button type="button" id="photos" class="btn">写真を追加（JPEG / PNG）</button><button type="button" id="detail-photo-folder" class="btn">写真フォルダ接続</button></div>'}
     <section class="panel" style="margin:18px 0;border-color:${k.disposed?"#dc2626":"#dce2ea"}"><h3 style="margin-top:0">廃棄済み</h3>${ro()?`<p>${k.disposed?"☑ 廃棄済み":"□ 未廃棄"}</p><p style="white-space:pre-wrap">${esc(k.disposalNote||"")}</p>`:`<div class="grid2" style="grid-template-columns:auto 1fr;align-items:start;gap:12px"><label style="display:flex;align-items:center;gap:8px;font-size:15px;color:#202733"><input id="disposed" type="checkbox" style="width:auto;margin:4px" ${k.disposed?"checked":""}> 廃棄済み</label><div><label for="disposal-note">廃棄日・廃棄理由など</label><textarea id="disposal-note" rows="3" placeholder="例：2026年11月、破損のため廃棄">${esc(k.disposalNote||"")}</textarea></div></div>`}</section>
   </div></div>`;
   $("#close").onclick=()=>{$("#modal").innerHTML="";render()};
-  if(!ro())$("#delete-kit").onclick=()=>{if(!confirm(`「${k.name}」を削除しますか？\nキット情報・日記・写真・注釈もすべて削除されます。この操作は取り消せません。`))return;db.kits=db.kits.filter(x=>x.id!==k.id);schedule();$("#modal").innerHTML="";render()};
+  if(!ro())$("#delete-kit").onclick=()=>{if(!confirm(`「${k.name}」を削除しますか？\nキット情報・日記・写真の登録情報を削除します。PC内の写真ファイルは削除されません。この操作は取り消せません。`))return;db.kits=db.kits.filter(x=>x.id!==k.id);schedule();$("#modal").innerHTML="";render()};
   if(!ro()){
     $("#summary").oninput=()=>{k.summary=$("#summary").value;schedule()};
     const basicForm=$("#basic-info-form");
@@ -341,34 +537,36 @@ function detail(k){
     document.querySelectorAll("[data-paint-edit]").forEach(b=>b.onclick=()=>openPaint(+b.dataset.paintEdit));
     document.querySelectorAll("[data-paint-del]").forEach(b=>b.onclick=()=>{if(confirm("この塗料記録を削除しますか？")){k.paints.splice(+b.dataset.paintDel,1);schedule();detail(k)}});
     const openDiary=async idx=>{
-      const d=idx===undefined?{date:new Date().toISOString().slice(0,10),text:"",photos:[]}:{...k.diary[idx],photos:[...(k.diary[idx].photos||[])]};
-      $("#modal").insertAdjacentHTML("beforeend",`<div class="modal" style="z-index:2;padding:2vh 2vw"><div class="dialog" style="width:min(1100px,96vw);max-height:96vh"><div style="display:flex;justify-content:space-between"><h3>作業日記 ${idx===undefined?"追加":"編集"}</h3><div style="display:flex;gap:8px;align-items:center"><button type="submit" form="diary-form" class="btn primary">保存</button><button id="diary-close" class="btn">閉じる</button></div></div><form id="diary-form"><label>作業日（未入力でも保存できます）</label><input type="date" name="date" value="${esc(d.date||"")}"><label>作業内容</label><textarea name="text" rows="7" required placeholder="作業内容、気づいたこと、反省点など">${esc(d.text||"")}</textarea><label>日記に添付する写真（JPEG / PNG・自動圧縮）</label><input type="file" id="diary-photos" accept="image/jpeg,image/png" multiple><div id="diary-photo-preview" class="photoGrid"></div><button class="btn primary">保存</button></form></div></div>`);
+      const d=idx===undefined?{date:new Date().toISOString().slice(0,10),text:"",photos:[]}:{...k.diary[idx],photos:(k.diary[idx].photos||[]).map(p=>isLinkedPhoto(p)?{...p,path:[...p.path]}:p)};
+      $("#modal").insertAdjacentHTML("beforeend",`<div class="modal" style="z-index:2;padding:2vh 2vw"><div class="dialog" style="width:min(1100px,96vw);max-height:96vh"><div style="display:flex;justify-content:space-between"><h3>作業日記 ${idx===undefined?"追加":"編集"}</h3><div style="display:flex;gap:8px;align-items:center"><button type="submit" form="diary-form" class="btn primary">保存</button><button id="diary-close" class="btn">閉じる</button></div></div><form id="diary-form"><label>作業日（未入力でも保存できます）</label><input type="date" name="date" value="${esc(d.date||"")}"><label>作業内容</label><textarea name="text" rows="7" required placeholder="作業内容、気づいたこと、反省点など">${esc(d.text||"")}</textarea><label>写真の一時編集（PCの写真を直接編集。日記には残しません）</label><div class="row"><button type="button" id="diary-photos" class="btn">写真を選択</button><button type="button" id="diary-photo-folder" class="btn">写真フォルダ接続</button></div><div id="diary-photo-preview" class="photoGrid"></div><button class="btn primary">保存</button></form></div></div>`);
       const form=$("#diary-form"),preview=$("#diary-photo-preview");
-      const draw=()=>preview.innerHTML=d.photos.map((item,i)=>{const src=typeof item==="string"?item:(item.marked||item.original);return `<div class="diary-photo-card"><img class="photo" data-diary-preview="${i}" src="${src}" title="クリックで閲覧、ダブルクリックで注釈編集"><button type="button" class="btn" data-annotate-diary-photo="${i}">写真に注釈を付ける</button><button type="button" class="btn" data-remove-diary-photo="${i}">写真を削除</button></div>`}).join("");
-      draw();$("#diary-close").onclick=()=>detail(k);
-      $("#diary-photos").onchange=async e=>{for(const f of e.target.files){if(!/^image\/(jpeg|png)$/.test(f.type))continue;d.photos.push(await compressImage(f))}draw();bindPreviewPhotos();e.target.value=""};
-      const annotateDiaryPhoto=i=>{const item=d.photos[i],original=typeof item==="string"?item:item.original,current=typeof item==="string"?item:(item.marked||item.original);openAnnotation(current,marked=>{d.photos[i]={original,marked};draw();bindPreviewPhotos()})};
-      const bindPreviewPhotos=()=>preview.querySelectorAll("[data-diary-preview]").forEach(img=>{const i=+img.dataset.diaryPreview,item=d.photos[i],src=typeof item==="string"?item:(item.marked||item.original);bindPhotoInteractions(img,src,()=>annotateDiaryPhoto(i))});bindPreviewPhotos();
-      preview.onclick=e=>{const a=e.target.closest("[data-annotate-diary-photo]");if(a){annotateDiaryPhoto(+a.dataset.annotateDiaryPhoto);return}const b=e.target.closest("[data-remove-diary-photo]");if(b){if(confirm("この日記写真を削除しますか？")){d.photos.splice(+b.dataset.removeDiaryPhoto,1);draw();bindPreviewPhotos()}}};
+      const draw=()=>{preview.innerHTML=d.photos.map((item,i)=>`<div class="diary-photo-card">${photoImage(item,`data-diary-preview="${i}"`)}<button type="button" class="btn" data-annotate-diary-photo="${i}">写真に注釈を付ける</button><button type="button" class="btn" data-rename-diary-photo="${i}" ${isLinkedPhoto(item)?"":"disabled"}>ファイル名変更</button><button type="button" class="btn" data-remove-diary-photo="${i}">表示解除</button></div>`).join("");preview.querySelectorAll("[data-diary-preview]").forEach(img=>{const i=+img.dataset.diaryPreview;hydratePhoto(img,d.photos[i],()=>annotateDiaryPhoto(i))});};
+      const annotateDiaryPhoto=i=>editLinkedPhoto(d.photos[i],openAnnotation,draw);
+      let saving=false,picking=false;
+      form.closest(".modal").dataset.keepOpen="true";
+      draw();$("#diary-close").onclick=()=>{if(!saving&&!picking)detail(k)};
+      $("#diary-photo-folder").onclick=async()=>{if(await choosePhotoFolder())draw()};
+      $("#diary-photos").onclick=async()=>{if(picking||saving)return;picking=true;try{const refs=await pickLinkedPhotos();if(form.isConnected){d.photos.push(...refs);draw()}}catch(e){photoFailure(e)}finally{picking=false}};
+      preview.onclick=async e=>{if(picking||saving)return;const rename=e.target.closest("[data-rename-diary-photo]");if(rename){picking=true;try{if(await renameLinkedPhoto(d.photos[+rename.dataset.renameDiaryPhoto],d.photos))draw()}catch(err){photoFailure(err)}finally{picking=false}return}const a=e.target.closest("[data-annotate-diary-photo]");if(a){annotateDiaryPhoto(+a.dataset.annotateDiaryPhoto);return}const b=e.target.closest("[data-remove-diary-photo]");if(b&&confirm("写真の一時表示を解除しますか？ PCの画像ファイルは削除されません。")){d.photos.splice(+b.dataset.removeDiaryPhoto,1);draw()}};
+      form.onsubmit=e=>{e.preventDefault();if(saving||picking)return;saving=true;const old=k.diary.slice(),meta=db._plamoMeta;try{const o=Object.fromEntries(new FormData(form));const saved={...d,date:o.date,text:o.text,photos:idx===undefined?[]:(k.diary[idx].photos||[]).filter(p=>!isLinkedPhoto(p))};if(idx===undefined)k.diary.push(saved);else k.diary[idx]=saved;k.diary.sort((a,b)=>String(a.date||"").localeCompare(String(b.date||"")));schedule();updatePhotoStatus();detail(k)}catch(err){k.diary=old;db._plamoMeta=meta;status("日記の保存に失敗しました");alert("日記を保存できませんでした。入力内容は残しています。\n"+err.message)}finally{saving=false}};
 
-      form.onsubmit=e=>{e.preventDefault();const o=Object.fromEntries(new FormData(form));const saved={...d,date:o.date,text:o.text,photos:d.photos};if(idx===undefined)k.diary.push(saved);else k.diary[idx]=saved;k.diary.sort((a,b)=>a.date.localeCompare(b.date));schedule();detail(k)};
     };
     $("#diary").onclick=()=>openDiary();
     document.querySelectorAll("[data-diary-edit]").forEach(b=>b.onclick=()=>openDiary(+b.dataset.diaryEdit));
-    document.querySelectorAll("[data-diary-del]").forEach(b=>b.onclick=()=>{if(confirm("この日記を削除しますか？")){k.diary.splice(+b.dataset.diaryDel,1);schedule();detail(k)}});
-    $("#photos").onchange=async e=>{for(const f of e.target.files){if(!/^image\/(jpeg|png)$/.test(f.type))continue;const original=await compressImage(f);k.photos.push({original,marked:null,note:f.name})}schedule();detail(k)};
+    document.querySelectorAll("[data-diary-del]").forEach(b=>b.onclick=()=>{if(confirm("この日記を削除しますか？ PCの写真ファイルは削除されません。")){const old=k.diary.slice(),meta=db._plamoMeta;k.diary.splice(+b.dataset.diaryDel,1);try{schedule();detail(k)}catch(e){k.diary=old;db._plamoMeta=meta;photoFailure(e)}}});
+    $("#detail-photo-folder").onclick=async()=>{if(await choosePhotoFolder())detail(k)};
+    $("#photos").onclick=async()=>{const button=$("#photos");button.disabled=true;try{const refs=await pickLinkedPhotos();if(!button.isConnected)return;const before=k.photos.slice(),meta=db._plamoMeta;k.photos.push(...refs);try{schedule()}catch(e){k.photos=before;db._plamoMeta=meta;throw e;}detail(k)}catch(e){photoFailure(e)}finally{button.disabled=false}};
   }
-  document.querySelectorAll("[data-photo-del]").forEach(b=>b.onclick=()=>{const i=+b.dataset.photoDel;if(confirm("この写真を削除しますか？\nこの操作は取り消せません。")){k.photos.splice(i,1);schedule();detail(k)}});
-  document.querySelectorAll("[data-diary-photo]").forEach(img=>{const [di,pi]=img.dataset.diaryPhoto.split("-").map(Number),item=k.diary[di].photos[pi],src=typeof item==="string"?item:(item.marked||item.original);bindPhotoInteractions(img,src,ro()?null:()=>{const original=typeof item==="string"?item:item.original;openAnnotation(src,marked=>{k.diary[di].photos[pi]={original,marked};schedule();detail(k)})})});
-  document.querySelectorAll("[data-kit-photo]").forEach(img=>{const i=+img.dataset.kitPhoto,p=k.photos[i],src=p.marked||p.original;bindPhotoInteractions(img,src,ro()?null:()=>openAnnotation(src,marked=>{p.marked=marked;schedule();detail(k)}))});
-  function openAnnotation(src,onSave){
+  document.querySelectorAll("[data-photo-del]").forEach(b=>b.onclick=()=>{const i=+b.dataset.photoDel;if(confirm("写真の登録を解除しますか？ PCの写真ファイルは削除されません。")){const before=k.photos.slice(),meta=db._plamoMeta;k.photos.splice(i,1);try{schedule();detail(k)}catch(e){k.photos=before;db._plamoMeta=meta;photoFailure(e)}}});
+  document.querySelectorAll("[data-kit-photo]").forEach(img=>{const p=k.photos[+img.dataset.kitPhoto];hydratePhoto(img,p,ro()?null:()=>editLinkedPhoto(p,openAnnotation,()=>detail(k)))});
+  function openAnnotation(src,onSave,mime,onClose,onRefresh){
     // 編集枠は拡大前の標準サイズに戻す。テキスト入力はキャンバス上に重ねて行う。
-    const layer=document.createElement("div");layer.className="modal";layer.style.zIndex="3";
-    layer.innerHTML=`<div class="dialog"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><h3>写真の注釈編集</h3><div style="display:flex;gap:8px;align-items:center"><button type="button" class="btn primary" id="anno-save-top">注釈版を保存</button><button id="anno-close" class="btn">閉じる</button></div></div><p class="muted">丸・矢印・フリーハンド・テキストを追加できます。注釈（テキスト以外も含む）はドラッグで移動できます。「消去」を選んで注釈をクリックすると、その注釈だけ消せます。元写真は変更されません。</p><div class="row"><label>描画色<select id="anno-color" style="width:auto;min-width:100px"><option value="#e53935">赤</option><option value="#f5c400">黄</option><option value="#1976d2">青</option><option value="#2e9d50">緑</option></select></label><button type="button" class="btn" data-tool="circle">丸</button><button type="button" class="btn" data-tool="arrow">矢印</button><button type="button" class="btn" data-tool="free">フリーハンド</button><button type="button" class="btn" data-tool="text">テキスト</button><button type="button" class="btn" data-tool="erase">消去</button><button type="button" class="btn" id="anno-undo">1つ戻す</button><button type="button" class="btn" id="anno-reset">注釈をクリア</button></div><div id="anno-stage" style="position:relative;width:100%;line-height:0"><canvas id="anno-canvas" style="width:100%;height:auto;display:block;touch-action:none;border:1px solid #ccd"></canvas><textarea id="anno-text-input" aria-label="注釈テキスト" style="display:none;position:absolute;z-index:2;resize:none;overflow:hidden;box-sizing:border-box;background:white;color:#111;border:2px solid #e53935;border-radius:2px;padding:6px;font:16px/1.35 sans-serif;outline:none;white-space:pre-wrap;overflow-wrap:anywhere"></textarea></div><p class="muted">テキストは入力中にEnterで改行できます。入力枠の外をダブルクリックすると確定します。確定後は枠をドラッグして移動できます。</p><button type="button" class="btn primary" id="anno-save">注釈版を保存</button></div>`;
+    const layer=document.createElement("div");layer.className="modal";layer.style.zIndex="3";layer.dataset.keepOpen="true";
+    layer.innerHTML=`<div class="dialog"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><h3>写真の注釈編集</h3><div style="display:flex;gap:8px;align-items:center"><button type="button" class="btn primary" id="anno-save-top">注釈版を保存</button><button id="anno-close" class="btn">閉じる</button></div></div><p class="muted">丸・矢印・フリーハンド・テキストを追加できます。注釈（テキスト以外も含む）はドラッグで移動できます。「消去」を選んで注釈をクリックすると、その注釈だけ消せます。保存するとPC内の元写真が上書きされます。</p><div class="row"><label>描画色<select id="anno-color" style="width:auto;min-width:100px"><option value="#e53935">赤</option><option value="#f5c400">黄</option><option value="#1976d2">青</option><option value="#2e9d50">緑</option></select></label><button type="button" class="btn" data-tool="circle">丸</button><button type="button" class="btn" data-tool="arrow">矢印</button><button type="button" class="btn" data-tool="free">フリーハンド</button><button type="button" class="btn" data-tool="text">テキスト</button><button type="button" class="btn" data-tool="erase">消去</button><button type="button" class="btn" id="anno-undo">1つ戻す</button><button type="button" class="btn" id="anno-reset">注釈をクリア</button></div><div id="anno-stage" style="position:relative;width:100%;line-height:0"><canvas id="anno-canvas" style="width:100%;height:auto;display:block;touch-action:none;border:1px solid #ccd"></canvas><textarea id="anno-text-input" aria-label="注釈テキスト" style="display:none;position:absolute;z-index:2;resize:none;overflow:hidden;box-sizing:border-box;background:white;color:#111;border:2px solid #e53935;border-radius:2px;padding:6px;font:16px/1.35 sans-serif;outline:none;white-space:pre-wrap;overflow-wrap:anywhere"></textarea></div><p class="muted">テキストは入力中にEnterで改行できます。入力枠の外をダブルクリックすると確定します。確定後は枠をドラッグして移動できます。</p><button type="button" class="btn primary" id="anno-save">注釈版を保存</button></div>`;
     $("#modal").appendChild(layer);
     const canvas=layer.querySelector("#anno-canvas"),ctx=canvas.getContext("2d"),img=new Image(),stage=layer.querySelector("#anno-stage"),input=layer.querySelector("#anno-text-input");
     let tool="circle",color="#e53935",start=null,drawing=false,base=null,marks=[],activeText=null,dragText=null,dragOffset=null,dragMark=null,lastDragPoint=null,currentMark=null;
-    img.onload=()=>{const scale=Math.min(1,1100/img.width);canvas.width=Math.round(img.width*scale);canvas.height=Math.round(img.height*scale);base=document.createElement("canvas");base.width=canvas.width;base.height=canvas.height;base.getContext("2d").drawImage(img,0,0,canvas.width,canvas.height);redraw()};img.src=src;
+    img.onload=()=>{canvas.width=img.naturalWidth;canvas.height=img.naturalHeight;base=document.createElement("canvas");base.width=canvas.width;base.height=canvas.height;base.getContext("2d").drawImage(img,0,0,canvas.width,canvas.height);redraw()};img.onerror=()=>{alert("編集用の写真を開けませんでした。");layer.remove();onClose()};img.src=src;
     const viewScale=()=>canvas.getBoundingClientRect().width/canvas.width;
     const pos=e=>{const r=canvas.getBoundingClientRect();return{x:(e.clientX-r.left)*canvas.width/r.width,y:(e.clientY-r.top)*canvas.height/r.height}};
     function textLayout(m){ctx.save();ctx.font=`${m.fontSize||22}px sans-serif`;const maxW=m.w||Math.min(300,canvas.width*.38),pad=9,lines=[];String(m.text||"").split("\n").forEach(par=>{if(!par){lines.push("");return}let line="";for(const ch of par){if(line&&ctx.measureText(line+ch).width>maxW-pad*2){lines.push(line);line=ch}else line+=ch}lines.push(line)});ctx.restore();return{lines,w:maxW,h:Math.max(44,lines.length*(m.fontSize||22)*1.35+pad*2)}}
@@ -396,12 +594,17 @@ function detail(k){
     canvas.ondblclick=e=>{if(activeText){e.preventDefault();closeInput(true);return}const p=pos(e),m=hitText(p);if(m){showInput(m);e.preventDefault()}};
     layer.querySelector("#anno-undo").onclick=()=>{if(activeText)closeInput(false);else marks.pop();redraw()};
     layer.querySelector("#anno-reset").onclick=()=>{if(confirm("描いた注釈をすべて消しますか？")){activeText=null;input.style.display="none";marks=[];redraw()}};
-    layer.querySelector("#anno-close").onclick=()=>{if(activeText)closeInput(true);layer.remove()};
-    const saveAnnotation=()=>{if(!base)return;if(activeText)closeInput(true);const out=document.createElement("canvas");out.width=canvas.width;out.height=canvas.height;out.getContext("2d").drawImage(canvas,0,0);onSave(out.toDataURL("image/png"));layer.remove()};layer.querySelector("#anno-save").onclick=saveAnnotation;layer.querySelector("#anno-save-top").onclick=saveAnnotation;
+    let savingAnnotation=false;
+    layer.querySelector("#anno-close").onclick=()=>{if(savingAnnotation)return;layer.remove();onClose()};
+    const saveAnnotation=async()=>{if(!base||savingAnnotation)return;savingAnnotation=true;
+      const buttons=layer.querySelectorAll("button");buttons.forEach(b=>b.disabled=true);
+      try{if(activeText)closeInput(true);const blob=await new Promise((resolve,reject)=>canvas.toBlob(b=>b?resolve(b):reject(Error("画像の書き出しに失敗しました。")),mime,.95));if(blob.type!==mime)throw Error("元の画像形式で保存できません。");if(await onSave(blob)){layer.remove();onClose();onRefresh();}}
+      catch(e){photoFailure(e)}finally{savingAnnotation=false;buttons.forEach(b=>b.disabled=false)}};
+    layer.querySelector("#anno-save").onclick=saveAnnotation;layer.querySelector("#anno-save-top").onclick=saveAnnotation;
     // 入力枠の外側ダブルクリックで確定。入力枠内のEnterは通常どおり改行。
     layer.addEventListener("dblclick",e=>{if(activeText&&e.target!==input&&e.target!==canvas)closeInput(true)});
   }
-  document.querySelectorAll("[data-original]").forEach(b=>b.onclick=()=>{let w=window.open();if(w)w.document.write(`<img src="${k.photos[+b.dataset.original].original}" style="max-width:100%">`)});
+
 }
 
-$("#connect").onclick=connect;$("#chooseFolder").onclick=chooseFolder;$("#add").onclick=()=>openForm();document.querySelectorAll("[data-tab]").forEach(b=>b.onclick=()=>{tab=b.dataset.tab;render()});document.addEventListener("click",e=>{const y=e.target.closest("[data-year]");if(y){selectedYear=Number(y.dataset.year);render()}});document.addEventListener("pointerdown",e=>{const m=e.target.closest?.(".modal");if(m)m.dataset.backdropStart=String(e.target===m)},{capture:true});document.addEventListener("click",e=>{if(e.target.classList?.contains("modal")){if(e.target.dataset.backdropStart!=="true")return;if(e.target.parentElement?.id==="modal")$("#modal").innerHTML="";else e.target.remove();return}let b=e.target.closest("[data-detail]");if(b){let k=db.kits.find(x=>x.id===b.dataset.detail);if(k)detail(k)}});$("#backup").onclick=()=>{let a=document.createElement("a"),u=URL.createObjectURL(new Blob([JSON.stringify(db)],{type:"application/json"}));a.href=u;a.download="plamo-log-backup.json";a.click();URL.revokeObjectURL(u)};$("#restore").onchange=async e=>{try{let x=JSON.parse(await e.target.files[0].text());if(!Array.isArray(x.kits))throw 0;if(confirm("現在の記録を置き換えますか？")){db=x;schedule();render()}}catch{alert("JSONを読み込めません")}};if("serviceWorker"in navigator&&location.protocol.startsWith("http"))navigator.serviceWorker.register("./sw.js");render();if(android){$("#startup").classList.add("hidden");$("#connect").textContent="OneDrive JSON読込";status("閲覧専用：JSON未読込")}else{ $("#startup").classList.remove("hidden"); $("#startCloud").onclick=startCloudMode; $("#startLocal").onclick=startLocalMode; restoreFolder(); }
+$("#photo-folder").onclick=choosePhotoFolder;$("#photo-migrate").onclick=migrateOldPhotos;$("#diary-photo-clear").onclick=clearSavedDiaryPhotoLinks;restorePhotoFolder();$("#connect").onclick=connect;$("#chooseFolder").onclick=chooseFolder;$("#add").onclick=()=>openForm();document.querySelectorAll("[data-tab]").forEach(b=>b.onclick=()=>{tab=b.dataset.tab;render()});document.addEventListener("click",e=>{const y=e.target.closest("[data-year]");if(y){selectedYear=Number(y.dataset.year);render()}});document.addEventListener("pointerdown",e=>{const m=e.target.closest?.(".modal");if(m)m.dataset.backdropStart=String(e.target===m)},{capture:true});document.addEventListener("click",e=>{if(e.target.classList?.contains("modal")){if(e.target.dataset.backdropStart!=="true"||e.target.dataset.keepOpen==="true")return;if(e.target.parentElement?.id==="modal")$("#modal").innerHTML="";else e.target.remove();return}let b=e.target.closest("[data-detail]");if(b){let k=db.kits.find(x=>x.id===b.dataset.detail);if(k)detail(k)}});$("#backup").onclick=()=>{let a=document.createElement("a"),u=URL.createObjectURL(new Blob([JSON.stringify(db)],{type:"application/json"}));a.href=u;a.download="plamo-log-backup.json";a.click();URL.revokeObjectURL(u)};$("#restore").onchange=async e=>{try{let x=JSON.parse(await e.target.files[0].text());if(!Array.isArray(x.kits))throw 0;if(confirm("現在の記録を置き換えますか？")){db=x;schedule();render()}}catch{alert("JSONを読み込めません")}};if("serviceWorker"in navigator&&location.protocol.startsWith("http"))navigator.serviceWorker.register("./sw.js");render();if(android){$("#startup").classList.add("hidden");$("#connect").textContent="OneDrive JSON読込";status("閲覧専用：JSON未読込")}else{ $("#startup").classList.remove("hidden"); $("#startCloud").onclick=startCloudMode; $("#startLocal").onclick=startLocalMode; restoreFolder(); }
